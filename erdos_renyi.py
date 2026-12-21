@@ -37,6 +37,10 @@ class ErdosRenyi():
         K: Number of nodes in the Erdos Renyi graph.
         
         edge_prob: Edge-probability.
+
+        Returns:
+
+        A: An adjacency matrix equivalent to the number of nodes in the Erdos-Renyi graph.
         """
 
         if G is None:
