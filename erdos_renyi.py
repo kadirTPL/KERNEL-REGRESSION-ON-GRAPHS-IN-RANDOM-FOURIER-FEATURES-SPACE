@@ -27,6 +27,25 @@ class ErdosRenyi():
 
         return G
 
+    def get_adjacency_matrix(self, K=50, edge_prob=0.1, G=None):
+
+        """
+        Generates the adjacency matrix of a generated or already existing Erdos-Renyi graph.
+
+        G: Erdos-Renyi graph, defaulted as None.
+
+        K: Number of nodes in the Erdos Renyi graph.
+        
+        edge_prob: Edge-probability.
+        """
+
+        if G is None:
+            G = nx.erdos_renyi_graph(n=K, p=edge_prob)
+
+        A = nx.to_numpy_array(G)
+
+        return A
+
     def draw_graph(self, G):
 
         """
