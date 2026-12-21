@@ -15,19 +15,21 @@ def _solve_with_jitter_fallback(
     max_attempts: int = 5,
 ) -> np.ndarray:
     """Solves a linear system with progressive diagonal jitter fallback."""
-    size = matrix.shape[0]
-    eye = np.eye(size, dtype=np.float64)
+    matrix_f64 = np.ascontiguousarray(matrix, dtype=np.float64)
+    rhs_f64 = np.asarray(rhs, dtype=np.float64)
+    size = matrix_f64.shape[0]
     jitter = 0.0
 
     for attempt in range(max_attempts):
-        candidate = matrix if jitter == 0.0 else matrix + jitter * eye
+        candidate = matrix_f64.copy() if jitter == 0.0 else matrix_f64.copy()
+        if jitter > 0.0:
+            candidate[np.diag_indices(size)] += jitter
         try:
-            return np.linalg.solve(candidate, rhs)
+            return np.linalg.solve(candidate, rhs_f64)
         except np.linalg.LinAlgError:
             jitter = base_jitter * (10.0 ** attempt)
 
-    # Last-resort numerical fallback if the matrix remains singular.
-    solution, *_ = np.linalg.lstsq(matrix, rhs, rcond=None)
+    solution, *_ = np.linalg.lstsq(matrix_f64, rhs_f64, rcond=None)
     return solution
 
 
@@ -98,7 +100,7 @@ class BatchRffKrg:
         if self.gsp is None:
             raise RuntimeError("GraphSignalProcessor is required for fit.")
 
-        Z = self.fit_transform(X)  # (N, D)
+        Z = self.fit_transform(X)
         T_arr = np.asarray(T, dtype=np.float64)
         if T_arr.ndim != 2 or T_arr.shape[0] != Z.shape[0]:
             raise ValueError("T must be 2D with the same number of rows as X.")
@@ -109,12 +111,15 @@ class BatchRffKrg:
         if L.shape != (K, K):
             raise ValueError(f"Laplacian shape {L.shape} does not match target dim ({K}, {K}).")
 
-        ZtZ = Z.T @ Z  # (D, D)
-        B_rff = np.kron(np.eye(K, dtype=np.float64), ZtZ + self.alpha * np.eye(D, dtype=np.float64))
-        C_rff = np.kron(self.beta * L, ZtZ)
+        ZtZ = Z.T @ Z
+        eye_K = np.eye(K, dtype=np.float64)
+        eye_D = np.eye(D, dtype=np.float64)
+
+        system = np.kron(eye_K, ZtZ + self.alpha * eye_D)
+        system += np.kron(self.beta * L, ZtZ)
 
         rhs = (Z.T @ T_arr).reshape(-1, order="F")
-        vec_H = _solve_with_jitter_fallback(B_rff + C_rff, rhs)
+        vec_H = _solve_with_jitter_fallback(system, rhs)
         self.H_o = vec_H.reshape((D, K), order="F")
         return self.H_o
 
@@ -217,25 +222,36 @@ class ClassicalBatchKrg:
         self.x_train = X_arr.copy()
         K_train = self._gaussian_kernel(self.x_train, self.x_train)
 
-        I_N = np.eye(N, dtype=np.float64)
-        I_K = np.eye(K, dtype=np.float64)
-        K_reg = K_train + self.jitter * I_N if self.jitter > 0.0 else K_train
+        eye_N = np.eye(N, dtype=np.float64)
+        eye_K = np.eye(K, dtype=np.float64)
+        K_reg = K_train.copy()
+        if self.jitter > 0.0:
+            K_reg[np.diag_indices(N)] += self.jitter
 
-        B = np.kron(I_K, K_reg + self.alpha * I_N)
-        C = np.kron(self.beta * L, K_reg)
+        system = np.kron(eye_K, K_reg + self.alpha * eye_N)
+        system += np.kron(self.beta * L, K_reg)
 
         rhs = T_arr.reshape(-1, order="F")
-        psi_vec = _solve_with_jitter_fallback(B + C, rhs, base_jitter=max(self.jitter, 1e-8))
+        psi_vec = _solve_with_jitter_fallback(system, rhs, base_jitter=max(self.jitter, 1e-8))
         self.dual_weights = psi_vec.reshape((N, K), order="F")
         return self.dual_weights
 
-    def predict(self, X: np.ndarray) -> np.ndarray:
+    def predict(self, X: np.ndarray, batch_size: int | None = None) -> np.ndarray:
         """Predicts target signals Y_hat of shape (N_test, K) using cached x_train."""
         if self.x_train is None or self.dual_weights is None:
             raise RuntimeError("Model is not fitted. Call fit or load_model first.")
 
-        K_test = self._gaussian_kernel(X, self.x_train)
-        return K_test @ self.dual_weights
+        X_arr = np.asarray(X, dtype=np.float64)
+        if batch_size is None or batch_size <= 0 or X_arr.shape[0] <= batch_size:
+            K_test = self._gaussian_kernel(X_arr, self.x_train)
+            return K_test @ self.dual_weights
+
+        preds = np.empty((X_arr.shape[0], self.dual_weights.shape[1]), dtype=np.float64)
+        for start in range(0, X_arr.shape[0], batch_size):
+            end = start + batch_size
+            K_chunk = self._gaussian_kernel(X_arr[start:end], self.x_train)
+            preds[start:end] = K_chunk @ self.dual_weights
+        return preds
 
     def save_model(self, file_path: str | Path) -> None:
         """Saves dual_weights, X_train, and hyperparameters to a .npz archive."""
