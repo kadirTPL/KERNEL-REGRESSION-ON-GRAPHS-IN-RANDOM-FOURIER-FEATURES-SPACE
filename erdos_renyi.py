@@ -114,9 +114,6 @@ class ErdosRenyi():
 
         gaussian_samples = scipy.linalg.solve(M.T, Z, overwrite_a=True)
 
-        print("K-dimensional vector realisations are drawn from the covariance matrix")
-        print(f"Vectors: {gaussian_samples.shape}")
-
         #Creating the graph and taking its Graph Laplacian.
 
         if G is None:
