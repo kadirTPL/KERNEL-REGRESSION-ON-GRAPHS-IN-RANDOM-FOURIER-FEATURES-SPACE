@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from collections.abc import Callable, Sequence
 from multiprocessing import get_context
 from pathlib import Path
@@ -588,7 +589,7 @@ def run_synthetic_experiment(
                 path.parent.mkdir(parents=True, exist_ok=True)
             np.savez(path, **results)
         if verbose:
-            print(f"Run {run} done ({i + 1}/{run_ids.size} in this process): "
+            print(f"Run {run + 1} done ({i + 1}/{run_ids.size} in this process): "
                   f"N={batch_sizes[-1]} "
                   + ", ".join(f"{name} {to_db(batch[name][i, -1]):.2f} dB"
                               for name in MODEL_NAMES),
@@ -886,4 +887,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    start = time.time()
     main()
+    end = time.time()
+
+    elapsed = end - start
+
+    print(f"Total time for the experiment: {elapsed / 60:.2f} minutes")
